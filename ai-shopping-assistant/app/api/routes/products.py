@@ -14,6 +14,34 @@ from app.services.redis_service import redis_service
 router = APIRouter(prefix="/products", tags=["products"])
 
 
+def _diversify_catalog(products: list[dict], limit: int) -> list[dict]:
+    if not products:
+        return []
+
+    grouped: dict[str, list[dict]] = {}
+    for product in products:
+        top_level = product.get("category", "").split(" > ")[0]
+        grouped.setdefault(top_level, []).append(product)
+
+    ordered_categories = sorted(grouped.keys(), key=lambda key: (-len(grouped[key]), key))
+    diversified: list[dict] = []
+    index = 0
+    while len(diversified) < limit:
+        added_in_round = False
+        for category in ordered_categories:
+            bucket = grouped[category]
+            if index < len(bucket):
+                diversified.append(bucket[index])
+                added_in_round = True
+                if len(diversified) == limit:
+                    break
+        if not added_in_round:
+            break
+        index += 1
+
+    return diversified[:limit]
+
+
 @router.get("", response_model=list[ProductOut])
 async def list_products(
     q: str | None = Query(default=None),
@@ -45,15 +73,20 @@ async def list_priced_products(
     customer: Customer = Depends(get_current_customer),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[ProductRecommendation]:
+    fetch_limit = max(limit * 3, 24) if not any([q, category, brand, budget]) else limit
     products = await catalog_service.list_products(
         session=session,
         query=q,
         category=category,
         brand=brand,
         budget=budget,
-        limit=limit,
+        limit=fetch_limit,
     )
     catalog = [catalog_service.serialize_product(product) for product in products]
+    if not any([q, category, brand, budget]):
+        catalog = _diversify_catalog(catalog, limit)
+    else:
+        catalog = catalog[:limit]
     try:
         demand_data = await redis_service.get_demand_data([product["product_id"] for product in catalog])
     except Exception:

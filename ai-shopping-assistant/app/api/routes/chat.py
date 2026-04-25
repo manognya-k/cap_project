@@ -73,3 +73,20 @@ async def chat_socket(websocket: WebSocket, session_id: str) -> None:
                 await websocket.send_text(json.dumps(response_payload))
         except WebSocketDisconnect:
             return
+        except Exception as exc:
+            await websocket.send_text(
+                json.dumps(
+                    {
+                        "response_text": f"Chat is temporarily unavailable: {exc}",
+                        "intent": "error",
+                        "products": [],
+                        "suggested_actions": [],
+                        "follow_up_questions": [],
+                        "cart": None,
+                        "agent_confidence": 0.0,
+                        "metadata": {"error": True},
+                    }
+                )
+            )
+            await websocket.close(code=1011)
+            return

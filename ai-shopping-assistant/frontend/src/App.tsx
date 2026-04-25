@@ -24,7 +24,7 @@ function App() {
   const [personalization, setPersonalization] = useState<{ total_events: number; preferred_categories: string[]; recent_queries: string[] } | null>(null);
 
   const sessionId = useMemo(() => `sess-${crypto.randomUUID()}`, []);
-  const { latestResponse, connected, sendMessage } = useChatSocket(sessionId, auth?.token.access_token ?? null);
+  const { latestResponse, connected, transport, sendMessage } = useChatSocket(sessionId, auth?.token.access_token ?? null);
 
   useEffect(() => {
     if (!auth) {
@@ -163,6 +163,7 @@ function App() {
             <div className="space-y-6">
               <ChatPanel
                 connected={connected}
+                transport={transport}
                 latestResponse={latestResponse}
                 token={auth.token.access_token}
                 onSend={(message) =>
@@ -176,7 +177,7 @@ function App() {
                       intent_history: [latestResponse?.intent ?? "browse"],
                       comparison_ids: []
                     }
-                  })
+                  }, auth.user.customer_id)
                 }
               />
               {personalization ? (

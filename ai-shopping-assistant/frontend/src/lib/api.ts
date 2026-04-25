@@ -76,7 +76,21 @@ export type ChatResponse = {
   metadata: Record<string, unknown>;
 };
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000/api/v1";
+type ConversationContext = {
+  current_page: string;
+  previous_query: string | null;
+  cart_value: number;
+  intent_history: string[];
+  comparison_ids: string[];
+};
+
+const browserHost =
+  typeof window !== "undefined" && window.location.hostname
+    ? window.location.hostname
+    : "127.0.0.1";
+
+export const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL ?? `http://${browserHost}:8000/api/v1`;
 
 async function request<T>(path: string, init: RequestInit = {}, token?: string): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
@@ -103,9 +117,18 @@ export const api = {
       body: JSON.stringify({ email, password })
     }),
   fetchProducts: async (token: string) => {
-    return request<ProductRecommendation[]>("/products/priced", {}, token);
+    return request<ProductRecommendation[]>("/products/priced?limit=24", {}, token);
   },
   fetchCart: (token: string) => request<CartSummary>("/cart", {}, token),
+  queryChat: (token: string, payload: { session_id: string; customer_id: string; message: string; language: string; context: ConversationContext }) =>
+    request<ChatResponse>(
+      "/chat/query",
+      {
+        method: "POST",
+        body: JSON.stringify(payload)
+      },
+      token
+    ),
   addToCart: (token: string, productId: string, quantity = 1) =>
     request<CartSummary>(
       "/cart/items",
@@ -196,6 +219,9 @@ export const api = {
 };
 
 export function websocketUrl(sessionId: string, token: string): string {
-  const base = (import.meta.env.VITE_WS_BASE_URL ?? "ws://localhost:8000/api/v1/chat/ws").replace(/\/$/, "");
+  const defaultScheme = typeof window !== "undefined" && window.location.protocol === "https:" ? "wss" : "ws";
+  const base = (
+    import.meta.env.VITE_WS_BASE_URL ?? `${defaultScheme}://${browserHost}:8000/api/v1/chat/ws`
+  ).replace(/\/$/, "");
   return `${base}/${sessionId}?token=${token}`;
 }

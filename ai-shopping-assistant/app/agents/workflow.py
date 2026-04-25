@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from langgraph.graph import END, START, StateGraph
@@ -26,6 +27,59 @@ from app.services.vector_service import vector_service
 
 
 class ShoppingWorkflow:
+    _CATEGORY_SYNONYMS = {
+        "smartphones": [
+            "phone", "smartphone", "mobile", "android", "iphone", "camera phone", "5g phone",
+        ],
+        "laptops": [
+            "laptop", "notebook", "ultrabook", "macbook", "gaming laptop", "office laptop",
+        ],
+        "audio": [
+            "headphone", "headphones", "earbuds", "earphone", "speaker", "audio", "anc", "tws",
+        ],
+        "accessories": ["power bank", "charger", "charging", "usb cable", "accessory", "phone accessory"],
+        "tablets": ["tablet", "ipad", "tab", "e reader"],
+        "footwear": ["shoe", "shoes", "running shoe", "sneaker", "sandals", "slippers", "boots"],
+        "fashion": [
+            "fashion", "clothes", "clothing", "apparel", "tshirt", "shirt", "jeans", "kurta", "dress", "top",
+        ],
+        "home-kitchen": [
+            "cookware", "mixer", "grinder", "kitchen", "utensil", "air fryer", "pan", "pressure cooker", "bottle",
+        ],
+        "appliances": [
+            "refrigerator", "fridge", "washing machine", "washer", "ac", "air conditioner", "television", "tv",
+        ],
+        "beauty": ["face wash", "serum", "skincare", "makeup", "beauty", "foundation", "cleanser", "moisturizer"],
+        "grocery": ["rice", "atta", "oil", "grocery", "snacks", "tea", "coffee", "daily essentials", "staples"],
+        "books": ["book", "books", "novel", "self help", "study material", "read", "paperback"],
+        "toys": ["toy", "toys", "lego", "kids game", "action figure", "gift for kids", "building set"],
+        "watches": ["watch", "smartwatch", "fitness band", "analog watch", "wearable"],
+        "bags": ["backpack", "bag", "luggage", "travel bag", "duffel", "sling bag", "trolley"],
+    }
+
+    _CATEGORY_HINTS = {
+        "gift": ["toys", "beauty", "watches", "bags", "books"],
+        "travel": ["bags", "home-kitchen", "audio", "accessories"],
+        "fitness": ["footwear", "watches", "audio"],
+        "office": ["laptops", "bags", "watches"],
+        "student": ["laptops", "tablets", "bags", "books", "accessories"],
+        "gaming": ["laptops", "smartphones", "audio"],
+        "creator": ["laptops", "smartphones", "audio", "tablets", "accessories"],
+        "kitchen": ["home-kitchen", "appliances"],
+        "beauty": ["beauty"],
+        "reading": ["books", "tablets"],
+    }
+
+    _BRANDS = [
+        "samsung", "asus", "lenovo", "sony", "boat", "nike", "oneplus",
+        "iqoo", "xiaomi", "realme", "poco", "motorola", "puma", "adidas",
+        "lg", "ifb", "prestige", "milton", "maybelline", "loreal", "l'oreal",
+        "titan", "fastrack", "american tourister", "wildcraft", "apple", "philips",
+        "lego", "nerf", "hawkins", "mamaearth", "fortune", "tata", "aashirvaad",
+        "fire-boltt", "levis", "biba", "jbl", "dell", "lakme", "nescafe", "classmate",
+        "skybags", "cello",
+    ]
+
     def __init__(self) -> None:
         graph = StateGraph(AgentState)
         graph.add_node("safety_agent", self.safety_node)
@@ -68,44 +122,33 @@ class ShoppingWorkflow:
     @staticmethod
     def _detect_category(message: str) -> str | None:
         lowered = message.lower()
-        categories = {
-            "smartphones": ["phone", "smartphone", "camera phone", "android"],
-            "laptops": ["laptop", "notebook", "video editing", "gaming laptop"],
-            "audio": ["headphone", "earbuds", "audio", "anc"],
-            "footwear": ["shoe", "running shoe", "sneaker"],
-            "fashion": ["tshirt", "shirt", "jeans", "kurta", "dress", "fashion"],
-            "home-kitchen": ["cookware", "mixer", "grinder", "kitchen", "utensil", "air fryer"],
-            "appliances": ["refrigerator", "washing machine", "ac", "television", "tv"],
-            "beauty": ["face wash", "serum", "skincare", "makeup", "beauty"],
-            "grocery": ["rice", "atta", "oil", "grocery", "snacks", "tea", "coffee"],
-            "books": ["book", "novel", "self help", "study material"],
-            "toys": ["toy", "lego", "kids game", "action figure"],
-            "watches": ["watch", "smartwatch", "fitness band"],
-            "bags": ["backpack", "bag", "luggage", "travel bag"],
-        }
-        for category, keywords in categories.items():
+        for category, keywords in ShoppingWorkflow._CATEGORY_SYNONYMS.items():
             if any(keyword in lowered for keyword in keywords):
                 return category
         return None
 
     @staticmethod
     def _detect_brand(message: str) -> str | None:
-        brands = [
-            "samsung", "asus", "lenovo", "sony", "boat", "nike", "oneplus",
-            "iqoo", "xiaomi", "realme", "poco", "motorola", "puma", "adidas",
-            "lg", "ifb", "prestige", "milton", "maybelline", "loreal",
-            "titan", "fastrack", "american tourister", "wildcraft",
-        ]
         lowered = message.lower()
-        for brand in brands:
+        for brand in ShoppingWorkflow._BRANDS:
             if brand in lowered:
-                return brand.title() if brand != "iqoo" else "iQOO"
+                if brand == "iqoo":
+                    return "iQOO"
+                if brand in {"loreal", "l'oreal"}:
+                    return "L'Oreal"
+                return brand.title()
         return None
 
     @staticmethod
     def _detect_support_intent(message: str) -> bool:
         lowered = message.lower()
-        return any(k in lowered for k in ["track", "return", "exchange", "refund", "order status"])
+        return any(
+            k in lowered
+            for k in [
+                "track", "return", "exchange", "refund", "order status", "cancel order",
+                "delivery issue", "damaged", "replacement", "help with order",
+            ]
+        )
 
     @staticmethod
     def _detect_compare(message: str, context: dict[str, Any]) -> bool:
@@ -117,12 +160,76 @@ class ShoppingWorkflow:
         lowered = message.lower()
         return "add to cart" in lowered or lowered.startswith("add ")
 
+    @staticmethod
+    def _is_exploration_request(message: str) -> bool:
+        lowered = message.lower()
+        return any(
+            phrase in lowered
+            for phrase in [
+                "show me", "browse", "explore", "what do you have", "anything good",
+                "gift", "ideas", "recommend", "suggest", "looking for", "help me choose",
+            ]
+        )
+
+    @staticmethod
+    def _extract_use_case(message: str) -> str | None:
+        lowered = message.lower()
+        for use_case in ShoppingWorkflow._CATEGORY_HINTS:
+            if use_case in lowered:
+                return use_case
+        return None
+
+    @staticmethod
+    def _extract_query_terms(message: str) -> list[str]:
+        cleaned = re.sub(r"[^a-z0-9\s]", " ", message.lower())
+        stop_terms = {
+            "a", "an", "and", "the", "for", "with", "under", "below", "show", "need", "want",
+            "please", "something", "some", "good", "best", "me", "my", "to", "of", "in", "on",
+        }
+        terms = []
+        for token in cleaned.split():
+            if len(token) >= 3 and token not in stop_terms:
+                terms.append(token)
+        return terms[:10]
+
     _CATEGORY_LABEL_MAP = {
         "smartphones": "Smartphones", "laptops": "Laptops", "audio": "Audio",
+        "accessories": "Accessories",
+        "tablets": "Tablets",
         "footwear": "Footwear", "fashion": "Fashion", "home-kitchen": "Home & Kitchen",
         "appliances": "Appliances", "beauty": "Beauty", "grocery": "Grocery",
         "books": "Books", "toys": "Toys", "watches": "Watches", "bags": "Bags & Luggage",
     }
+
+    @staticmethod
+    def _build_fallback_response_text(
+        message: str,
+        products: list[dict[str, Any]],
+        comparison: str | None = None,
+    ) -> str:
+        if not products:
+            return (
+                "I could not generate a model-written reply right now, but I am ready to help. "
+                "Try asking for a category, brand, or budget and I will show matching products."
+            )
+
+        lead = products[0]
+        lines = [
+            f"Here are some relevant options for '{message}'.",
+            (
+                f"Top pick: {lead['name']} by {lead['brand']} at Rs. {lead.get('discounted_price', lead.get('price', 0)):.0f}. "
+                f"Why it fits: {lead.get('reasoning', 'strong overall match')}."
+            ),
+        ]
+        if len(products) > 1:
+            alternatives = ", ".join(
+                f"{product['name']} (Rs. {product.get('discounted_price', product.get('price', 0)):.0f})"
+                for product in products[1:3]
+            )
+            lines.append(f"Other good options: {alternatives}.")
+        if comparison and "need at least two products" not in comparison.lower():
+            lines.append(comparison)
+        return " ".join(lines)
 
     # ------------------------------------------------------------------ #
     # Agent nodes
@@ -153,6 +260,9 @@ class ShoppingWorkflow:
             "cart_action": "add" if self._detect_add_to_cart(message) else None,
             "emi_required": "emi" in message.lower(),
             "urgency": "high" if "today" in message.lower() or "urgent" in message.lower() else "normal",
+            "explore_mode": self._is_exploration_request(message),
+            "use_case": self._extract_use_case(message),
+            "query_terms": self._extract_query_terms(message),
             "session_memory": session_memory,
             "inferred_preferences": inferred_prefs,
         }
@@ -184,15 +294,27 @@ class ShoppingWorkflow:
         if intent.get("budget"):
             candidates = [c for c in candidates if c["price"] <= intent["budget"]]
 
-        if len(candidates) < 4:
-            category_hint = self._CATEGORY_LABEL_MAP.get(intent.get("category") or "", intent.get("category"))
+        hinted_categories = []
+        if intent.get("category"):
+            hinted_categories.append(intent["category"])
+        if intent.get("use_case"):
+            hinted_categories.extend(self._CATEGORY_HINTS.get(intent["use_case"], []))
+        if intent.get("preferred_category_hint"):
+            hinted_categories.append(intent["preferred_category_hint"])
+
+        if len(candidates) < 6 or intent.get("explore_mode"):
+            category_hint = None
+            for raw_hint in hinted_categories:
+                category_hint = self._CATEGORY_LABEL_MAP.get(raw_hint or "", raw_hint)
+                if category_hint:
+                    break
             fallback_products = await catalog_service.list_products(
                 session=session,
                 query=query,
                 category=category_hint,
                 brand=intent.get("brand"),
                 budget=intent.get("budget"),
-                limit=max(settings.vector_top_k * 2, 16),
+                limit=max(settings.vector_top_k * 3, 20),
             )
             existing_ids = {c["product_id"] for c in candidates}
             for product in fallback_products:
@@ -200,6 +322,33 @@ class ShoppingWorkflow:
                 if serialized["product_id"] not in existing_ids:
                     candidates.append(serialized)
                     existing_ids.add(serialized["product_id"])
+
+        if len(candidates) < 6 and hinted_categories:
+            existing_ids = {c["product_id"] for c in candidates}
+            for raw_hint in hinted_categories:
+                category_hint = self._CATEGORY_LABEL_MAP.get(raw_hint or "", raw_hint)
+                if not category_hint:
+                    continue
+                extra_products = await catalog_service.list_products(
+                    session=session,
+                    category=category_hint,
+                    brand=intent.get("brand"),
+                    budget=intent.get("budget"),
+                    limit=10,
+                )
+                for product in extra_products:
+                    serialized = catalog_service.serialize_product(product)
+                    if serialized["product_id"] not in existing_ids:
+                        candidates.append(serialized)
+                        existing_ids.add(serialized["product_id"])
+
+        if not candidates:
+            broad_products = await catalog_service.list_products(
+                session=session,
+                budget=intent.get("budget"),
+                limit=12,
+            )
+            candidates = [catalog_service.serialize_product(product) for product in broad_products]
 
         # record behavior event (fire-and-forget)
         try:
@@ -244,12 +393,12 @@ class ShoppingWorkflow:
         lp = left.get("discounted_price") or left.get("price", 0)
         rp = right.get("discounted_price") or right.get("price", 0)
         cheaper = left["name"] if lp <= rp else right["name"]
-        dims.append(f"Price: {cheaper} is cheaper (₹{min(lp, rp):,.0f} vs ₹{max(lp, rp):,.0f})")
+        dims.append(f"Price: {cheaper} is cheaper (Rs. {min(lp, rp):,.0f} vs Rs. {max(lp, rp):,.0f})")
 
         # Rating
         lr, rr = left.get("rating", 0), right.get("rating", 0)
         better_rated = left["name"] if lr >= rr else right["name"]
-        dims.append(f"Rating: {better_rated} rated higher ({max(lr, rr)}⭐)")
+        dims.append(f"Rating: {better_rated} rated higher ({max(lr, rr)} stars)")
 
         # Delivery
         ld = left.get("delivery_time_days", 99)
@@ -275,7 +424,7 @@ class ShoppingWorkflow:
         summary = (
             f"**{left['name']}** vs **{right['name']}**: "
             + " | ".join(dims)
-            + f" | 🏆 Overall pick: **{winner['name']}**"
+            + f" | Overall pick: **{winner['name']}**"
         )
 
         return {**state, "comparison": {"summary": summary, "dimensions": dims, "winner": winner["name"]}}
@@ -395,9 +544,21 @@ class ShoppingWorkflow:
             "session_memory": state["intent"].get("session_memory", []),
             "bundles": bundles,
         }
-        response_text = await ollama_service.build_assistant_response(state["message"], prompt_context)
+        try:
+            response_text = await ollama_service.build_assistant_response(state["message"], prompt_context)
+        except Exception:
+            response_text = self._build_fallback_response_text(
+                state["message"],
+                priced_products,
+                comparison=comparison,
+            )
 
         follow_ups = ["Would you like me to compare these options side by side?"]
+        if intent_name == "shopping" and not priced_products:
+            follow_ups = [
+                "Do you want options in a specific category or budget?",
+                "Should I show popular picks across electronics, fashion, home, or grocery?",
+            ]
         if any(p["emi_available"] for p in priced_products):
             follow_ups.append("Do you want EMI-friendly options only?")
         if bundles:

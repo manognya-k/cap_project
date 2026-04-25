@@ -8,12 +8,13 @@ type Message = {
 
 type ChatPanelProps = {
   connected: boolean;
+  transport: "socket" | "http";
   latestResponse: ChatResponse | null;
   token: string;
   onSend: (message: string) => void;
 };
 
-export function ChatPanel({ connected, latestResponse, token, onSend }: ChatPanelProps) {
+export function ChatPanel({ connected, transport, latestResponse, token, onSend }: ChatPanelProps) {
   const [draft, setDraft] = useState("Find me a laptop for video editing under 60000 with EMI options");
   const [recording, setRecording] = useState(false);
   const [mediaRecorder, setMediaRecorder] = useState<MediaRecorder | null>(null);
@@ -46,6 +47,40 @@ export function ChatPanel({ connected, latestResponse, token, onSend }: ChatPane
       mediaRecorder.stop();
       return;
     }
+
+    const speechWindow = window as Window & {
+      SpeechRecognition?: new () => any;
+      webkitSpeechRecognition?: new () => any;
+    };
+    const SpeechRecognitionCtor = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
+
+    if (SpeechRecognitionCtor) {
+      try {
+        const recognition = new SpeechRecognitionCtor();
+        recognition.lang = "en-IN";
+        recognition.interimResults = false;
+        recognition.maxAlternatives = 1;
+        setRecording(true);
+        setVoiceStatus("Listening...");
+        recognition.onresult = (event: any) => {
+          const transcript = event.results[0]?.[0]?.transcript ?? "";
+          setDraft(transcript);
+          setVoiceStatus(transcript ? "Voice captured" : "No speech detected");
+        };
+        recognition.onerror = () => {
+          setVoiceStatus("Browser speech recognition failed");
+          setRecording(false);
+        };
+        recognition.onend = () => {
+          setRecording(false);
+        };
+        recognition.start();
+        return;
+      } catch {
+        setVoiceStatus("Falling back to server transcription...");
+      }
+    }
+
     try {
       setVoiceStatus("Listening...");
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -60,8 +95,8 @@ export function ChatPanel({ connected, latestResponse, token, onSend }: ChatPane
           const transcript = await api.transcribeVoice(token, new Blob(chunks, { type: "audio/webm" }));
           setDraft(transcript.text);
           setVoiceStatus(transcript.text ? "Voice captured" : "No speech detected");
-        } catch {
-          setVoiceStatus("Voice input needs Whisper model files/network access");
+        } catch (error) {
+          setVoiceStatus(error instanceof Error ? error.message : "Voice input is unavailable");
         }
       };
       recorder.start();
@@ -83,7 +118,7 @@ export function ChatPanel({ connected, latestResponse, token, onSend }: ChatPane
       await player.play();
       setVoiceStatus("Playing response");
     } catch {
-      setVoiceStatus("Voice output needs gTTS network access");
+      setVoiceStatus("Voice output is unavailable");
     }
   }
 
@@ -95,7 +130,7 @@ export function ChatPanel({ connected, latestResponse, token, onSend }: ChatPane
           <h2 className="mt-2 font-display text-3xl text-ink">Live shopping chat</h2>
         </div>
         <span className={`rounded-full px-3 py-1 text-sm ${connected ? "bg-green-100 text-green-700" : "bg-slate-100 text-slate-500"}`}>
-          {connected ? "WebSocket connected" : "Connecting..."}
+          {connected ? "WebSocket connected" : transport === "http" ? "HTTP fallback" : "Connecting..."}
         </span>
       </div>
       <div className="mt-6 h-[420px] space-y-4 overflow-y-auto rounded-2xl bg-canvas p-4">

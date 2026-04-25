@@ -64,19 +64,18 @@ class OllamaService:
     @staticmethod
     def extract_budget(message: str) -> int | None:
         patterns = [
-            r"under\s+(\d+)",
-            r"below\s+(\d+)",
-            r"budget\s+(\d+)",
-            r"(\d+)\s*k",
+            (r"(?:under|below|within|less than)\s+(?:rs\.?\s*)?(\d[\d,]*)\s*k", 1000),
+            (r"budget\s+(?:of\s+)?(?:rs\.?\s*)?(\d[\d,]*)\s*k", 1000),
+            (r"(?:rs\.?\s*)?(\d[\d,]*)\s*k", 1000),
+            (r"(?:under|below|within|less than)\s+(?:rs\.?\s*)?(\d[\d,]*)", 1),
+            (r"budget\s+(?:of\s+)?(?:rs\.?\s*)?(\d[\d,]*)", 1),
         ]
         lowered = message.lower()
-        for pattern in patterns:
+        for pattern, multiplier in patterns:
             match = re.search(pattern, lowered)
             if match:
-                value = int(match.group(1))
-                if "k" in pattern:
-                    return value * 1000
-                return value
+                value = int(match.group(1).replace(",", ""))
+                return value * multiplier
         return None
 
 
